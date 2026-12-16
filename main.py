@@ -12,28 +12,34 @@ from openai import AsyncOpenAI
 bot = None
 dp = Dispatcher()
 polling_task = None
-
 client = None
-MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 
-# История отдельно для каждого пользователя
-histories = {}
-MAX_HISTORY = 10
+MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+BASE_URL = os.getenv(
+    "OPENAI_BASE_URL",
+    "https://xerosharc.site/v1"
+)
 
 SYSTEM_PROMPT = """
-Ты — Momo AI Partner, дружелюбный ИИ-напарник.
+Ты — Momo AI Partner, умный ИИ-напарник.
+Твоя модель — GPT-6 Luna.
 Общайся на русском языке.
-Отвечай понятно, кратко и по делу.
-Помогай пользователю анализировать игровые ситуации.
-Не утверждай, что игровой модуль подключён, если это не так.
+Будь дружелюбным, сообразительным и кратким.
+Понимай обычные сообщения пользователя.
+Помогай анализировать игровые ситуации.
+Не утверждай, что управляешь игрой,
+если игровой модуль ещё не подключён.
 """
+
+histories = {}
+MAX_HISTORY = 10
 
 
 @dp.message(Command("start"))
 async def start(message: Message):
     await message.answer(
-        "🤖 Привет! Я Momo AI Partner.\n"
-        "Теперь у меня есть искусственный интеллект!\n\n"
+        "🤖 Привет! Я Momo AI Partner!\n\n"
+        "🧠 GPT-6 Luna подключается через XeroSharc.\n"
         "Напиши /help для списка команд."
     )
 
@@ -46,8 +52,9 @@ async def help_command(message: Message):
         "/help — помощь\n"
         "/status — состояние\n"
         "/ping — проверка связи\n"
-        "/reset — очистить память диалога\n\n"
-        "Или просто напиши мне сообщение!"
+        "/reset — очистить память\n\n"
+        "Просто напиши мне сообщение,\n"
+        "и я отвечу с помощью ИИ!"
     )
 
 
@@ -56,20 +63,21 @@ async def status(message: Message):
     await message.answer(
         "🟢 Сервер работает.\n"
         "🤖 Telegram подключён.\n"
-        "🧠 OpenAI API подключён.\n"
+        "🧠 API XeroSharc настроен.\n"
+        f"Модель: {MODEL}\n"
         "🎮 Игровой модуль пока не подключён."
     )
 
 
 @dp.message(Command("ping"))
 async def ping(message: Message):
-    await message.answer("🏓 Momo на связи!")
+    await message.answer("🏓 Pong! Momo на связи!")
 
 
 @dp.message(Command("reset"))
 async def reset(message: Message):
     histories.pop(message.from_user.id, None)
-    await message.answer("🧹 История нашего диалога очищена!")
+    await message.answer("🧹 Память диалога очищена!")
 
 
 @dp.message(F.text)
@@ -81,40 +89,48 @@ async def ai_message(message: Message):
         return
 
     history = histories.setdefault(user_id, [])
-    history.append({"role": "user", "content": user_text})
+    history.append({
+        "role": "user",
+        "content": user_text
+    })
 
     try:
-        response = await client.responses.create(
+        response = await client.chat.completions.create(
             model=MODEL,
-            instructions=SYSTEM_PROMPT,
-            input=history,
-            max_output_tokens=500
+            messages=[
+                {
+                    "role": "system",
+                    "content": SYSTEM_PROMPT
+                },
+                *history
+            ],
+            max_tokens=500
         )
 
-        answer = response.output_text
+        answer = response.choices[0].message.content
 
         if not answer:
-            answer = "Не получилось сформировать ответ. Попробуй ещё раз."
+            answer = "Не получилось сформировать ответ."
 
-        history.append({"role": "assistant", "content": answer})
+        history.append({
+            "role": "assistant",
+            "content": answer
+        })
 
-        # Храним не больше 10 сообщений
         histories[user_id] = history[-MAX_HISTORY:]
 
-        # Telegram ограничивает длину сообщения
         for i in range(0, len(answer), 4000):
             await message.answer(answer[i:i + 4000])
 
     except Exception as error:
-        print(f"OpenAI error: {error}")
+        print(f"XeroSharc API error: {error}")
 
-        # Удаляем неотвеченный запрос из истории
         if history and history[-1]["role"] == "user":
             history.pop()
 
         await message.answer(
-            "⚠️ Не удалось получить ответ от ИИ. "
-            "Попробуй немного позже."
+            "⚠️ Не удалось получить ответ от ИИ.\n"
+            "Проверь API и попробуй позже."
         )
 
 
@@ -131,10 +147,16 @@ async def lifespan(app: FastAPI):
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY не задан")
 
-    bot = Bot(token=token)
-    client = AsyncOpenAI(api_key=api_key)
+    client = AsyncOpenAI(
+        api_key=api_key,
+        base_url=BASE_URL
+    )
 
-    polling_task = asyncio.create_task(dp.start_polling(bot))
+    bot = Bot(token=token)
+
+    polling_task = asyncio.create_task(
+        dp.start_polling(bot)
+    )
 
     try:
         yield
@@ -150,7 +172,10 @@ async def lifespan(app: FastAPI):
         await client.close()
 
 
-app = FastAPI(title="Momo AI Partner", lifespan=lifespan)
+app = FastAPI(
+    title="Momo AI Partner",
+    lifespan=lifespan
+)
 
 
 @app.get("/")
@@ -158,7 +183,7 @@ async def home():
     return {
         "status": "online",
         "name": "Momo AI Partner",
-        "ai": "enabled"
+        "model": MODEL
     }
 
 
@@ -171,4 +196,8 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("PORT", 10000))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=port
+    )
