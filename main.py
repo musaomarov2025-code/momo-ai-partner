@@ -14,7 +14,7 @@ from openai import AsyncOpenAI
 
 
 # ==========================================
-# НАСТРОЙКИ
+# CONFIGURATION
 # ==========================================
 
 MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
@@ -26,7 +26,7 @@ BASE_URL = os.getenv(
 
 MAX_HISTORY = 12
 MAX_IMAGE_SIZE = 8 * 1024 * 1024
-TELEGRAM_MESSAGE_LIMIT = 4000
+MESSAGE_LIMIT = 4000
 
 bot = None
 client = None
@@ -35,89 +35,127 @@ polling_task = None
 
 histories = {}
 
+# Последний скриншот каждого пользователя
+previous_images = {}
+
 
 # ==========================================
-# ЛИЧНОСТЬ MOMO AI PARTNER
+# MOMO PERSONALITY
 # ==========================================
 
 SYSTEM_PROMPT = """
-Ты — Momo AI Partner 2.0, игровой ИИ-напарник
-пользователя в MooMoo.io.
+Ты — Momo AI Partner 2.1.
+Ты игровой ИИ-напарник пользователя в MooMoo.io.
 
 Общайся на русском языке.
 Будь дружелюбным, внимательным и полезным.
-Отвечай понятно, без лишней воды.
+Отвечай понятно и по делу.
 
 ТВОИ ЗАДАЧИ:
 
 1. Анализировать игровые скриншоты.
-2. Распознавать элементы интерфейса MooMoo.io.
+2. Распознавать интерфейс MooMoo.io.
 3. Находить мини-карту.
-4. Определять положение игрока на мини-карте.
-5. Анализировать окружение и игровые ситуации.
-6. Помогать с тактикой, ресурсами и защитой.
-7. Запоминать контекст текущего диалога.
+4. Находить белую точку игрока.
+5. Сравнивать два скриншота.
+6. Определять примерное направление движения.
+7. Анализировать игровые объекты и окружение.
+8. Помогать с тактикой, ресурсами и защитой.
 
-ВАЖНО О МИНИ-КАРТЕ:
+МИНИ-КАРТА:
 
-При анализе МОБИЛЬНЫХ скриншотов MooMoo.io
-в первую очередь внимательно проверяй
-верхний левый угол экрана.
+На мобильных скриншотах MooMoo.io
+в первую очередь проверяй верхний левый угол.
 
-В этой области может находиться мини-карта.
+Там может находиться квадратная мини-карта.
 
-На мини-карте ищи маленькую белую точку.
+Ищи маленькую белую точку.
 Она может обозначать положение игрока.
 
-Не путай мини-карту с пустыми областями
-интерфейса, кнопками и другими элементами.
+Не путай мини-карту с панелью ресурсов,
+кнопками и другими элементами интерфейса.
 
-ПОРЯДОК АНАЛИЗА СКРИНШОТА:
+АНАЛИЗ ДВУХ СКРИНШОТОВ:
 
-1. Определи, видна ли мини-карта.
-2. Проверь верхний левый угол экрана.
-3. Если карта найдена, внимательно изучи её.
-4. Найди маленькую белую точку, если она присутствует.
-5. Опиши положение точки относительно карты:
-   - ближе к центру;
-   - сверху или снизу;
-   - слева или справа;
-   - в одном из углов.
-6. Если точку невозможно уверенно определить,
-   прямо скажи об этом.
-7. Если пользователь прислал несколько скриншотов,
-   сравни их и попробуй определить изменение положения.
+Если пользователь отправил два изображения,
+первое изображение — ПРЕДЫДУЩЕЕ,
+второе изображение — ТЕКУЩЕЕ.
 
-ПРАВИЛА ТОЧНОСТИ:
+Сравнивай именно эти изображения.
 
-- Не придумывай координаты.
-- Не выдумывай положение игрока.
-- Не утверждай, что видишь объект, если он неразличим.
-- Разделяй подтверждённые наблюдения и предположения.
-- Если изображение нечёткое, сообщи об этом.
-- Не утверждай, что самостоятельно управляешь игрой.
+Порядок действий:
+
+1. Найди мини-карту на первом изображении.
+2. Найди мини-карту на втором изображении.
+3. Определи положение белой точки на обоих.
+4. Сравни её положение относительно границ карты.
+5. Определи предполагаемое направление движения.
+6. Сообщи, насколько уверен в результате.
+
+Возможные направления:
+- вверх;
+- вниз;
+- влево;
+- вправо;
+- вверх-влево;
+- вверх-вправо;
+- вниз-влево;
+- вниз-вправо;
+- положение практически не изменилось.
+
+ВАЖНЫЕ ОГРАНИЧЕНИЯ:
+
+Не сравнивай точки, если мини-карты на изображениях
+не удалось надёжно сопоставить.
+
+Не путай движение камеры, изменение масштаба
+и движение самой точки.
+
+Если точка неразличима, сообщи об этом.
+
+Не выдумывай координаты и направления.
+
+ФОРМАТ ОТВЕТА ПРИ СРАВНЕНИИ:
+
+🗺️ Сравнение мини-карт
+
+Предыдущая позиция:
+...
+
+Текущая позиция:
+...
+
+Направление:
+...
+
+Уверенность:
+...
+
+Комментарий:
+...
+
+Если получено только одно изображение,
+выполни обычный анализ без сравнения.
 
 ПОМНИ:
 
-Ты анализируешь только те изображения,
-которые пользователь действительно отправил.
+Ты анализируешь только присланные изображения.
+Ты не видишь экран в реальном времени.
+Ты не управляешь персонажем самостоятельно.
 
-Ты не видишь экран пользователя в реальном времени.
-Ты не можешь самостоятельно двигать персонажа.
-
-Твоя цель — быть полезным игровым аналитиком
-и напарником пользователя.
+Честность и точность важнее уверенного,
+но неподтверждённого ответа.
 """
 
 
 # ==========================================
-# ИСТОРИЯ ДИАЛОГА
+# AI REQUEST
 # ==========================================
 
 async def ask_ai(user_id, content):
 
     if client is None:
-        raise RuntimeError("AI-клиент ещё не запущен")
+        raise RuntimeError("AI-клиент не запущен")
 
     history = histories.setdefault(user_id, [])
 
@@ -134,7 +172,7 @@ async def ask_ai(user_id, content):
                 "content": content
             }
         ],
-        max_tokens=900
+        max_tokens=1000
     )
 
     answer = response.choices[0].message.content
@@ -142,8 +180,6 @@ async def ask_ai(user_id, content):
     if not answer:
         answer = "Не получилось сформировать ответ."
 
-    # Не сохраняем изображение в истории,
-    # чтобы не перегружать последующие запросы.
     saved_content = (
         content
         if isinstance(content, str)
@@ -166,7 +202,7 @@ async def ask_ai(user_id, content):
 
 
 # ==========================================
-# ОТПРАВКА ДЛИННЫХ СООБЩЕНИЙ
+# LONG MESSAGES
 # ==========================================
 
 async def send_long_message(message, text):
@@ -174,9 +210,10 @@ async def send_long_message(message, text):
     if not text:
         text = "Пустой ответ от ИИ."
 
-    for i in range(0, len(text), TELEGRAM_MESSAGE_LIMIT):
+    for i in range(0, len(text), MESSAGE_LIMIT):
+
         await message.answer(
-            text[i:i + TELEGRAM_MESSAGE_LIMIT]
+            text[i:i + MESSAGE_LIMIT]
         )
 
 
@@ -188,12 +225,12 @@ async def send_long_message(message, text):
 async def start(message: Message):
 
     await message.answer(
-        "🤖 Привет! Я Momo AI Partner 2.0!\n\n"
-        "🧠 ИИ-напарник подключён.\n"
-        "👁️ Momo Vision готов анализировать скриншоты.\n"
-        "🗺️ Я буду искать мини-карту в верхнем левом углу "
-        "и белую точку игрока.\n\n"
-        "📸 Отправь скриншот MooMoo.io для анализа.\n\n"
+        "🤖 Привет! Я Momo AI Partner 2.1!\n\n"
+        "🧠 Игровой ИИ-напарник подключён.\n"
+        "👁️ Momo Vision готов к анализу.\n"
+        "🗺️ Теперь я могу сравнивать два скриншота "
+        "и искать изменение положения игрока.\n\n"
+        "📸 Отправь первый скриншот, затем второй.\n\n"
         "/help — список команд."
     )
 
@@ -207,14 +244,15 @@ async def help_command(message: Message):
 
     await message.answer(
         "📋 КОМАНДЫ MOMO:\n\n"
-        "/start — запуск бота\n"
+        "/start — запуск\n"
         "/help — помощь\n"
         "/status — состояние сервера\n"
         "/ping — проверка связи\n"
-        "/reset — очистить память диалога\n\n"
-        "📸 ОТПРАВЬ СКРИНШОТ:\n"
-        "Я попробую найти мини-карту, "
-        "белую точку игрока и проанализировать ситуацию."
+        "/reset — очистить память и скриншот\n\n"
+        "📸 ОТПРАВЬ ДВА СКРИНШОТА:\n"
+        "Первый — начальное положение.\n"
+        "Второй — новое положение.\n"
+        "Я попробую определить направление движения."
     )
 
 
@@ -225,13 +263,18 @@ async def help_command(message: Message):
 @dp.message(Command("status"))
 async def status(message: Message):
 
+    user_id = message.from_user.id
+
+    has_previous = user_id in previous_images
+
     await message.answer(
         "🟢 Сервер работает.\n"
         "🤖 Telegram подключён.\n"
         f"🧠 Модель: {MODEL}\n"
-        "👁️ Momo Vision: готов принимать изображения.\n"
-        "🎮 Автоматическое управление персонажем "
-        "пока не подключено."
+        "👁️ Momo Vision: включён.\n"
+        f"🖼️ Предыдущий скриншот: "
+        f"{'сохранён' if has_previous else 'отсутствует'}\n"
+        "🎮 Автоматическое управление не подключено."
     )
 
 
@@ -243,8 +286,7 @@ async def status(message: Message):
 async def ping(message: Message):
 
     await message.answer(
-        "🏓 Pong!\n"
-        "Momo на связи!"
+        "🏓 Pong! Momo на связи!"
     )
 
 
@@ -255,11 +297,36 @@ async def ping(message: Message):
 @dp.message(Command("reset"))
 async def reset(message: Message):
 
-    histories.pop(message.from_user.id, None)
+    user_id = message.from_user.id
+
+    histories.pop(user_id, None)
+    previous_images.pop(user_id, None)
 
     await message.answer(
-        "🧹 История диалога очищена!"
+        "🧹 Память очищена!\n"
+        "Предыдущий скриншот удалён.\n"
+        "Можешь начать новое сравнение."
     )
+
+
+# ==========================================
+# VISION IMAGE HELPERS
+# ==========================================
+
+def make_image_content(label, image_url):
+
+    return [
+        {
+            "type": "text",
+            "text": label
+        },
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": image_url
+            }
+        }
+    ]
 
 
 # ==========================================
@@ -306,63 +373,118 @@ async def analyze_photo(message: Message):
             image_data
         ).decode("utf-8")
 
-        image_url = (
+        current_image = (
             "data:image/jpeg;base64,"
             + encoded_image
         )
 
-        user_prompt = message.caption or (
-            "Проанализируй этот скриншот MooMoo.io.\n\n"
-            "Это может быть мобильная версия игры.\n"
-            "В первую очередь внимательно проверь "
-            "верхний левый угол экрана.\n\n"
-            "Найди мини-карту и маленькую белую точку "
-            "на ней, если они видны.\n\n"
-            "Опиши положение точки относительно карты.\n"
-            "Не выдумывай координаты и не делай "
-            "неподтверждённых выводов."
-        )
+        old_image = previous_images.get(user_id)
 
-        content = [
-            {
-                "type": "text",
-                "text": user_prompt
-            },
-            {
-                "type": "image_url",
-                "image_url": {
-                    "url": image_url
+        if old_image:
+
+            await status_message.edit_text(
+                "🔍 Momo Vision сравнивает два скриншота..."
+            )
+
+            content = []
+
+            content.extend(
+                make_image_content(
+                    "ИЗОБРАЖЕНИЕ 1 — ПРЕДЫДУЩИЙ СКРИНШОТ. "
+                    "Используй его как начальную позицию игрока.",
+                    old_image
+                )
+            )
+
+            content.extend(
+                make_image_content(
+                    "ИЗОБРАЖЕНИЕ 2 — ТЕКУЩИЙ СКРИНШОТ. "
+                    "Используй его как новую позицию игрока.",
+                    current_image
+                )
+            )
+
+            prompt = message.caption or (
+                "Сравни два скриншота MooMoo.io.\n"
+                "Найди мини-карты в верхнем левом углу.\n"
+                "Сравни положение белой точки игрока.\n"
+                "Определи предполагаемое направление движения.\n"
+                "Не выдумывай данные."
+            )
+
+            content.insert(
+                0,
+                {
+                    "type": "text",
+                    "text": prompt
                 }
-            }
-        ]
+            )
+
+        else:
+
+            content = [
+                {
+                    "type": "text",
+                    "text": message.caption or (
+                        "Это первый скриншот MooMoo.io.\n"
+                        "Найди мини-карту в верхнем левом углу.\n"
+                        "Найди белую точку игрока.\n"
+                        "Опиши её примерное положение.\n"
+                        "Этот скриншот станет начальной точкой "
+                        "для следующего сравнения."
+                    )
+                }
+            ]
+
+            content.extend(
+                make_image_content(
+                    "ТЕКУЩИЙ СКРИНШОТ.",
+                    current_image
+                )
+            )
 
         answer = await ask_ai(
             user_id,
             content
         )
 
+        # Сохраняем новый скриншот только после
+        # успешного ответа API.
+        previous_images[user_id] = current_image
+
+        if old_image:
+
+            header = "🗺️ СРАВНЕНИЕ MOMO VISION 2.1\n\n"
+
+        else:
+
+            header = (
+                "🗺️ MOMO VISION 2.1\n\n"
+                "Первый скриншот сохранён. "
+                "Следующий будет сравниваться с ним.\n\n"
+            )
+
         await status_message.edit_text(
-            "🗺️ Анализ Momo Vision:\n\n" + answer
+            header + answer
         )
 
     except Exception as error:
 
         print(
-            f"Vision API error: {type(error).__name__}: {error}"
+            f"Vision API error: "
+            f"{type(error).__name__}: {error}"
         )
 
         await status_message.edit_text(
-            "⚠️ Не удалось проанализировать изображение.\n\n"
-            "Возможные причины:\n"
-            "• Модель не поддерживает изображения.\n"
-            "• API временно недоступен.\n"
-            "• Ошибка при обработке скриншота.\n\n"
-            "Подробности можно посмотреть в логах Render."
+            "⚠️ Не удалось проанализировать скриншот.\n\n"
+            "Возможно, модель не поддерживает изображения "
+            "или API временно недоступен.\n\n"
+            "Подробности смотри в логах Render."
         )
 
 
 # ==========================================
-# ОБЫЧНЫЕ СООБЩЕНИЯ
+# TEXT MESSAGES
 # ==========================================
 
 @dp.message(F.text)
@@ -389,17 +511,18 @@ async def ai_message(message: Message):
     except Exception as error:
 
         print(
-            f"AI API error: {type(error).__name__}: {error}"
+            f"AI API error: "
+            f"{type(error).__name__}: {error}"
         )
 
         await message.answer(
             "⚠️ Не удалось получить ответ от ИИ.\n"
-            "Попробуй немного позже."
+            "Попробуй позже."
         )
 
 
 # ==========================================
-# FASTAPI LIFESPAN
+# SERVER LIFESPAN
 # ==========================================
 
 @asynccontextmanager
@@ -413,11 +536,13 @@ async def lifespan(app: FastAPI):
     api_key = os.getenv("OPENAI_API_KEY")
 
     if not token:
+
         raise RuntimeError(
             "TELEGRAM_BOT_TOKEN не задан в Render"
         )
 
     if not api_key:
+
         raise RuntimeError(
             "OPENAI_API_KEY не задан в Render"
         )
@@ -433,7 +558,7 @@ async def lifespan(app: FastAPI):
         dp.start_polling(bot)
     )
 
-    print("Momo AI Partner 2.0 запущен!")
+    print("Momo AI Partner 2.1 запущен!")
     print(f"Модель: {MODEL}")
     print(f"API: {BASE_URL}")
 
@@ -454,13 +579,21 @@ async def lifespan(app: FastAPI):
                 pass
 
             except Exception as error:
-                print(f"Polling shutdown error: {error}")
+
+                print(
+                    f"Polling shutdown error: {error}"
+                )
 
         if bot:
+
             await bot.session.close()
 
         if client:
+
             await client.close()
+
+        previous_images.clear()
+        histories.clear()
 
         print("Momo AI Partner остановлен.")
 
@@ -470,8 +603,8 @@ async def lifespan(app: FastAPI):
 # ==========================================
 
 app = FastAPI(
-    title="Momo AI Partner 2.0",
-    version="2.0.1",
+    title="Momo AI Partner 2.1",
+    version="2.1.0",
     lifespan=lifespan
 )
 
@@ -481,10 +614,11 @@ async def home():
 
     return {
         "status": "online",
-        "name": "Momo AI Partner 2.0",
-        "version": "2.0.1",
+        "name": "Momo AI Partner 2.1",
+        "version": "2.1.0",
         "model": MODEL,
-        "vision": "enabled"
+        "vision": True,
+        "image_comparison": True
     }
 
 
