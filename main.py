@@ -4,7 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import Message
 
@@ -16,8 +16,20 @@ polling_task = None
 @dp.message(Command("start"))
 async def start(message: Message):
     await message.answer(
-        "🤖 Momo AI Partner подключён!\n\n"
-        "Команда /status — проверить состояние сервера."
+        "🤖 Привет! Я Momo AI Partner.\n\n"
+        "Я готов принимать твои команды!\n"
+        "Напиши /help, чтобы увидеть список команд."
+    )
+
+
+@dp.message(Command("help"))
+async def help_command(message: Message):
+    await message.answer(
+        "📋 Команды Momo:\n\n"
+        "/start — запустить бота\n"
+        "/help — список команд\n"
+        "/status — состояние сервера\n"
+        "/ping — проверить связь"
     )
 
 
@@ -25,8 +37,21 @@ async def start(message: Message):
 async def status(message: Message):
     await message.answer(
         "🟢 Сервер работает.\n"
-        "🤖 Telegram-бот подключён.\n"
+        "🤖 Telegram подключён.\n"
         "🎮 Игровой модуль пока не подключён."
+    )
+
+
+@dp.message(Command("ping"))
+async def ping(message: Message):
+    await message.answer("🏓 Pong! Momo на связи!")
+
+
+@dp.message(F.text)
+async def text_message(message: Message):
+    await message.answer(
+        "📩 Я получил твоё сообщение!\n"
+        "Игровые команды пока не подключены."
     )
 
 
@@ -51,6 +76,7 @@ async def lifespan(app: FastAPI):
                 await polling_task
             except asyncio.CancelledError:
                 pass
+
         await bot.session.close()
 
 
